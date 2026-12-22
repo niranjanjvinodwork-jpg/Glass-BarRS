@@ -165,7 +165,7 @@ impl Default for AppConfig {
             hover_wave: true,
             bar_at_top: true,
             hide_taskbar: true,
-            show_keycaps: true,
+            show_keycaps: false,
             show_connectivity_card: true,
             show_display_slider: true,
             show_sound_slider: true,

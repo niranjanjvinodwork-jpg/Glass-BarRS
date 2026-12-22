@@ -50,7 +50,8 @@ mod win {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, FindWindowW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
-        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible,
         PostMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
         ShowWindow, GWL_EXSTYLE, LWA_ALPHA, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_MAXIMIZE,
         SW_MINIMIZE, SW_RESTORE, SW_SHOW, WM_CLOSE, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
@@ -269,6 +270,40 @@ mod win {
                 ShowWindow(sec, SW_SHOW);
             }
             TASKBAR_HIDDEN_BY_US.store(false, Ordering::SeqCst);
+        }
+    }
+
+    pub fn is_foreground_fullscreen() -> bool {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() {
+                return false;
+            }
+            let len = GetWindowTextLengthW(hwnd);
+            if len > 0 {
+                let mut buf = vec![0u16; (len + 1) as usize];
+                let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), len + 1);
+                if copied > 0 {
+                    let title = OsString::from_wide(&buf[..copied as usize])
+                        .to_string_lossy()
+                        .to_string();
+                    if title.starts_with("GlassBarRS")
+                        || title == "Program Manager"
+                        || title == "Windows Input Experience"
+                    {
+                        return false;
+                    }
+                }
+            }
+            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(hwnd, &mut rc) == 0 {
+                return false;
+            }
+            let sw = GetSystemMetrics(SM_CXSCREEN);
+            let sh = GetSystemMetrics(SM_CYSCREEN);
+            let w = rc.right - rc.left;
+            let h = rc.bottom - rc.top;
+            w >= sw - 8 && h >= sh - 48
         }
     }
 
@@ -539,6 +574,7 @@ mod win {
     }
     pub fn set_taskbar_hidden(_hide: bool) {}
     pub fn restore_taskbar() {}
+    pub fn is_foreground_fullscreen() -> bool { false }
     pub fn get_active_window() -> Option<RunningWindow> {
         Some(RunningWindow {
             hwnd: 1,

@@ -72,6 +72,7 @@ struct SharedState {
     last_dock_hover_x: Option<f32>,
     dock_scales: Vec<f32>,
     last_dock_geom: [f32; 4],
+    fg_fullscreen: bool,
 }
 
 struct GlassBarApp {
@@ -137,6 +138,7 @@ impl GlassBarApp {
             last_dock_hover_x: None,
             dock_scales: Vec::new(),
             last_dock_geom: [0.0; 4],
+            fg_fullscreen: false,
         }));
 
         Self {
@@ -186,7 +188,10 @@ impl GlassBarApp {
         let cols = cfg.tile_columns.clamp(2, 4);
         let tile_rows = (enabled_tiles + cols - 1) / cols;
 
-        let bar_h = if !self.control_open {
+        let fg_full = self.shared.lock().map(|s| s.fg_fullscreen).unwrap_or(false);
+        let bar_h = if fg_full && !self.control_open {
+            4.0
+        } else if !self.control_open {
             38.0
         } else if self.cc_edit_mode {
             560.0_f32.min(screen.height - 96.0)
@@ -238,6 +243,7 @@ impl eframe::App for GlassBarApp {
         if now.duration_since(self.last_poll) >= Duration::from_millis(850) {
             if let Ok(mut s) = self.shared.lock() {
                 s.active = platform::get_active_window();
+                s.fg_fullscreen = platform::is_foreground_fullscreen();
                 s.running = platform::list_running_windows();
                 s.battery = platform::battery_info();
                 if let Some(ms) = ctx.input(|i| i.viewport().monitor_size) {
@@ -326,7 +332,15 @@ impl eframe::App for GlassBarApp {
                     .stroke(Stroke::new(1.0, OUTER_SEAM))
                     .inner_margin(egui::Margin::symmetric(14, 5));
 
-                top_frame.show(ui, |ui| {
+                let hide_strip = self.shared.lock().map(|s| s.fg_fullscreen).unwrap_or(false) && !self.control_open;
+                if hide_strip {
+                    if ctx.input(|i| i.pointer.hover_pos()).is_some() {
+                        if let Ok(mut s) = self.shared.lock() {
+                            s.fg_fullscreen = false;
+                        }
+                    }
+                } else {
+                    top_frame.show(ui, |ui| {
                     ui.set_min_height(26.0);
                     ui.horizontal(|ui| {
                         let (dot_rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
@@ -428,6 +442,8 @@ impl eframe::App for GlassBarApp {
                     });
                 });
 
+                }
+
                 if self.control_open {
                     ui.add_space(8.0);
                     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
@@ -438,8 +454,10 @@ impl eframe::App for GlassBarApp {
                             .inner_margin(egui::Margin::same(14));
 
                         panel_frame.show(ui, |ui| {
-                            ui.set_width(376.0);
-                            self.draw_control_center(ui, ctx);
+                            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                                ui.set_width(360.0);
+                                self.draw_control_center(ui, ctx);
+                            });
                         });
                     });
                 }
@@ -1511,11 +1529,11 @@ fn draw_dock_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedState>>) {
                     }
                     if cfg.show_keycaps && i < 9 {
                         ui.painter().text(
-                            pos2(cx, bar_rect.bottom() - 12.0),
+                            pos2(cx, icon_rect.top() - 7.0),
                             Align2::CENTER_CENTER,
                             format!("{}", i + 1),
                             FontId::proportional(8.5),
-                            Color32::from_rgba_unmultiplied(158, 174, 204, 140),
+                            Color32::from_rgba_unmultiplied(158, 174, 204, 165),
                         );
                     }
                 }

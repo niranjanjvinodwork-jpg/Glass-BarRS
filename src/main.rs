@@ -239,12 +239,12 @@ impl GlassBarApp {
         let cols = cfg.tile_columns.clamp(2, 4);
         let tile_rows = (enabled_tiles + cols - 1) / cols;
 
-        let bar_h = if fg_full && !self.control_open {
-            4.0
+        let (eff_w, bar_h, eff_x) = if fg_full && !self.control_open {
+            (220.0, 3.0, ((screen.width - 220.0) * 0.5).max(0.0))
         } else if !self.control_open {
-            34.0
+            (bar_w, 34.0, 10.0)
         } else if self.cc_edit_mode {
-            640.0_f32.min((screen.height - 64.0).max(460.0))
+            (bar_w, 640.0_f32.min((screen.height - 64.0).max(460.0)), 10.0)
         } else {
             let mut h = 224.0; // top bar + style selector + panel margins + Hide Taskbar + footer + safety pad
             if cfg.show_connectivity_card {
@@ -261,17 +261,19 @@ impl GlassBarApp {
             if cfg.show_sound_slider {
                 h += 76.0;
             }
-            h.clamp(340.0, (screen.height - 48.0).max(500.0))
+            (bar_w, h.clamp(340.0, (screen.height - 48.0).max(500.0)), 10.0)
         };
 
-        let desired = vec2(bar_w, bar_h);
+        let desired = vec2(eff_w, bar_h);
         if (desired - self.last_top_size).length() > 1.0 {
-            let y = if cfg.bar_at_top {
+            let y = if fg_full && !self.control_open {
+                0.0
+            } else if cfg.bar_at_top {
                 6.0
             } else {
                 (screen.height - bar_h - 6.0).max(6.0)
             };
-            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(10.0, y)));
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(eff_x, y)));
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(desired));
             self.last_top_size = desired;
         }
@@ -327,7 +329,7 @@ impl eframe::App for GlassBarApp {
         }
 
         // Real-time Display & Sound sync while Control Center is open (zero idle overhead when closed)
-        if self.control_open && now.duration_since(self.last_hw_sync) >= Duration::from_millis(1800) {
+        if self.control_open && now.duration_since(self.last_hw_sync) >= Duration::from_millis(1400) {
             self.trigger_hw_sync();
         }
 
@@ -379,11 +381,7 @@ impl eframe::App for GlassBarApp {
         } else {
             1.0
         };
-        if (target_alpha - self.last_opacity_applied).abs() > 0.01 {
-            platform::apply_window_opacity(self.top_hwnd, target_alpha);
-            platform::apply_window_opacity(self.dock_hwnd, target_alpha);
-            self.last_opacity_applied = target_alpha;
-        }
+        let _ = target_alpha;
 
         self.sync_top_geometry(ctx, screen, &cfg_snapshot);
 
@@ -1125,7 +1123,7 @@ impl GlassBarApp {
         // macOS-style Display Brightness Capsule Slider (real-time synced)
         if s.cfg.show_display_slider {
             let (new_val, dragging) =
-                draw_mac_pill_slider(ui, "Display", "sun", s.brightness, 10, 100, false);
+                draw_mac_pill_slider(ui, "Display", "sun", s.brightness, 0, 100, false);
             s.user_dragging_brightness = dragging;
             if let Some(v) = new_val {
                 s.brightness = v;
@@ -1993,22 +1991,9 @@ fn draw_dock_viewport(
 
                 let resp = ui.interact(icon_rect, id_tag, Sense::click());
 
-                // Aya Icons theme: uniform frosted-glass squircle frame around every dock icon
-                let tile_cr = CornerRadius::same((size * 0.26).round() as u8);
-                let tile_fill = if resp.hovered() {
-                    Color32::from_rgba_unmultiplied(64, 76, 102, 210)
-                } else {
-                    Color32::from_rgba_unmultiplied(38, 46, 66, 175)
-                };
-                let tile_rim = if resp.hovered() {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 105)
-                } else {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 40)
-                };
-                ui.painter().rect_filled(icon_rect, tile_cr, tile_fill);
-                ui.painter().rect_stroke(icon_rect, tile_cr, Stroke::new(1.0, tile_rim), StrokeKind::Inside);
-
-                let inner = icon_rect.shrink(size * 0.16);
+                // Pure original Windows 11 icons floating directly on the rounded glass dock (no box borders!)
+                let tile_fill = Color32::from_rgb(38, 128, 224);
+                let inner = icon_rect.shrink(size * 0.04);
                 let isz = inner.width();
 
                 // Crisp vector icons for Start, Settings & Store; native extracted .exe icons inside the glass squircle

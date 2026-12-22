@@ -61,7 +61,7 @@ mod win {
         APPBARDATA,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DestroyIcon, EnumWindows, FindWindowW, GetForegroundWindow, GetIconInfo, GetSystemMetrics,
+        DestroyIcon, EnumWindows, FindWindowW, GetForegroundWindow, GetIconInfo, GetSystemMetrics, IsZoomed,
         GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
         GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow,
         SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, GWL_EXSTYLE, HICON, ICONINFO,
@@ -445,6 +445,7 @@ mod win {
             if hwnd.is_null() {
                 return false;
             }
+            let zoomed = IsZoomed(hwnd) != 0;
             let len = GetWindowTextLengthW(hwnd);
             if len > 0 {
                 let mut buf = vec![0u16; (len + 1) as usize];
@@ -474,7 +475,7 @@ mod win {
             let sh = GetSystemMetrics(SM_CYSCREEN);
             let w = rc.right - rc.left;
             let h = rc.bottom - rc.top;
-            w >= sw - 8 && h >= sh - 48
+            zoomed || (w >= sw - 8 && h >= sh - 48)
         }
     }
 
@@ -643,14 +644,9 @@ mod win {
 
     /// Read live Windows display brightness percentage (0-100) via WMI.
     pub fn read_brightness_percent() -> Option<u8> {
+        let ps = "$b = (Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty CurrentBrightness); if ($null -eq $b) { $b = (Get-WmiObject -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty CurrentBrightness) }; Write-Output $b";
         let out = Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                "(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1 -ExpandProperty CurrentBrightness)",
-            ])
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
             .ok()?;
@@ -666,9 +662,9 @@ using System;
 using System.Runtime.InteropServices;
 [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IAudioEndpointVolume {
-  int f0(); int f1(); int f2(); int f3(); int f4(); int f5(); int f6();
+  int f0(); int f1(); int f2(); int f3(); int f4(); int f5();
   int GetMasterVolumeLevelScalar(out float pfLevel);
-  int f8(); int f9(); int f10(); int f11(); int f12();
+  int f7(); int f8(); int f9(); int f10(); int f11();
   int GetMute(out bool pbMute);
 }
 [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -712,7 +708,7 @@ using System;
 using System.Runtime.InteropServices;
 [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IAudioEndpointVolume {{
-  int f0(); int f1(); int f2(); int f3(); int f4();
+  int f0(); int f1(); int f2(); int f3();
   int SetMasterVolumeLevelScalar(float fLevel, Guid ctx);
 }}
 [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -742,7 +738,7 @@ public class VolWriter {{
     }
 
     pub fn set_brightness_percent(percent: u8) {
-        let p = percent.clamp(10, 100);
+        let p = percent.clamp(5, 100);
         std::thread::spawn(move || {
             let script = format!(
                 "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, {})",

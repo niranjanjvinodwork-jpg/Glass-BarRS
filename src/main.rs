@@ -181,7 +181,7 @@ impl GlassBarApp {
         screen: ScreenMetrics,
         cfg: &AppConfig,
     ) {
-        let bar_w = (screen.width - 24.0).max(900.0);
+        let bar_w = (screen.width - 24.0).max(320.0);
         let enabled_tiles = cfg.quick_tiles.iter().filter(|t| t.enabled).count();
         let cols = cfg.tile_columns.clamp(2, 4);
         let tile_rows = (enabled_tiles + cols - 1) / cols;
@@ -240,7 +240,19 @@ impl eframe::App for GlassBarApp {
                 s.active = platform::get_active_window();
                 s.running = platform::list_running_windows();
                 s.battery = platform::battery_info();
-                s.screen = platform::screen_metrics();
+                if let Some(ms) = ctx.input(|i| i.viewport().monitor_size) {
+                    s.screen = ScreenMetrics {
+                        width: ms.x.max(640.0),
+                        height: ms.y.max(480.0),
+                    };
+                } else {
+                    let ppp = ctx.pixels_per_point().max(1.0);
+                    let raw = platform::screen_metrics();
+                    s.screen = ScreenMetrics {
+                        width: (raw.width / ppp).max(640.0),
+                        height: (raw.height / ppp).max(480.0),
+                    };
+                }
                 if s.open_settings_requested {
                     s.open_settings_requested = false;
                     self.settings_open = true;
@@ -283,6 +295,22 @@ impl eframe::App for GlassBarApp {
             self.last_opacity_applied = target_alpha;
         }
 
+        let logical_screen = if let Some(ms) = ctx.input(|i| i.viewport().monitor_size) {
+            ScreenMetrics {
+                width: ms.x.max(640.0),
+                height: ms.y.max(480.0),
+            }
+        } else {
+            let ppp = ctx.pixels_per_point().max(1.0);
+            ScreenMetrics {
+                width: (screen.width / ppp).max(640.0),
+                height: (screen.height / ppp).max(480.0),
+            }
+        };
+        if let Ok(mut s) = self.shared.lock() {
+            s.screen = logical_screen;
+        }
+        let screen = logical_screen;
         self.sync_top_geometry(ctx, screen, &cfg_snapshot);
 
         // --- TOP MENU BAR + CONTROL CENTER ---
@@ -338,7 +366,8 @@ impl eframe::App for GlassBarApp {
                         }
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let clock_str = Local::now().format("%a %d %b  %-I:%M %p").to_string();
+                            let clock_raw = Local::now().format("%a %d %b  %I:%M %p").to_string();
+                            let clock_str = clock_raw.replace("  0", "  ");
                             let clock_bg = if self.control_open {
                                 Color32::from_rgba_unmultiplied(56, 152, 245, 70)
                             } else {
@@ -423,11 +452,12 @@ impl eframe::App for GlassBarApp {
             let s = self.shared.lock().unwrap();
             let count = s.cfg.pinned_apps.len() + 2;
             let slot = s.cfg.dock_icon_size + 14.0;
-            let w = (count as f32 * slot + 128.0).max(360.0);
+            let max_w = (s.screen.width - 16.0).max(320.0);
+            let w = (count as f32 * slot + 128.0).clamp(320.0, max_w);
             let h = (s.cfg.dock_icon_size * (1.0 + DOCK_MAX_EXTRA_SCALE) + 52.0).max(108.0);
-            let x = (s.screen.width - w) * 0.5;
+            let x = ((s.screen.width - w) * 0.5).max(8.0);
             let y = if s.cfg.bar_at_top {
-                (s.screen.height - h - 10.0).max(60.0)
+                (s.screen.height - h - 12.0).clamp(60.0, (s.screen.height - h - 4.0).max(60.0))
             } else {
                 54.0
             };
@@ -1700,7 +1730,7 @@ fn square_tile(
 
 fn main() -> eframe::Result<()> {
     let screen = platform::screen_metrics();
-    let bar_w = (screen.width - 24.0).max(900.0);
+    let bar_w = (screen.width - 24.0).clamp(600.0, 1280.0);
 
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()

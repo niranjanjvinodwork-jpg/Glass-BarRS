@@ -244,24 +244,24 @@ impl GlassBarApp {
         } else if !self.control_open {
             34.0
         } else if self.cc_edit_mode {
-            610.0_f32.min((screen.height - 64.0).max(440.0))
+            640.0_f32.min((screen.height - 64.0).max(460.0))
         } else {
-            let mut h = 166.0; // top bar + panel margins + Hide Taskbar + footer
+            let mut h = 188.0; // top bar + panel margins + Hide Taskbar + footer + safety pad
             if cfg.show_connectivity_card {
-                h += 130.0;
+                h += 140.0;
             } else {
-                h += 62.0;
+                h += 66.0;
             }
             if tile_rows > 0 {
-                h += tile_rows as f32 * 66.0 + 12.0;
+                h += tile_rows as f32 * 68.0 + 14.0;
             }
             if cfg.show_display_slider {
-                h += 74.0;
+                h += 76.0;
             }
             if cfg.show_sound_slider {
-                h += 74.0;
+                h += 76.0;
             }
-            h.clamp(300.0, (screen.height - 54.0).max(460.0))
+            h.clamp(340.0, (screen.height - 48.0).max(500.0))
         };
 
         let desired = vec2(bar_w, bar_h);
@@ -535,12 +535,13 @@ impl eframe::App for GlassBarApp {
                     });
                 }
 
-                // Right-anchored vertical macOS Control Center (pinned beneath clock & CC pills)
+                // Right-anchored vertical macOS Control Center (full height, never collapses or scrolls off)
                 if self.control_open {
-                    let max_cc_h = (logical_screen.height - 110.0).max(380.0);
+                    let cc_w = 344.0;
+                    let cc_x = (screen.width - 20.0 - cc_w - 30.0).max(8.0);
                     egui::Area::new(Id::new("glassbar_cc_area"))
                         .order(egui::Order::Foreground)
-                        .anchor(Align2::RIGHT_TOP, vec2(-4.0, 42.0))
+                        .fixed_pos(pos2(cc_x, 42.0))
                         .show(ctx, |ui| {
                             let panel_frame = egui::Frame::NONE
                                 .fill(shell_col)
@@ -549,17 +550,10 @@ impl eframe::App for GlassBarApp {
                                 .inner_margin(egui::Margin::same(14));
 
                             panel_frame.show(ui, |ui| {
-                                ui.set_width(344.0);
-                                egui::ScrollArea::vertical()
-                                    .id_salt("glassbar_cc_scroll")
-                                    .max_height(max_cc_h)
-                                    .auto_shrink([false, true])
-                                    .show(ui, |ui| {
-                                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                                            ui.set_width(344.0);
-                                            self.draw_control_center(ui, ctx);
-                                        });
-                                    });
+                                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                                    ui.set_width(cc_w);
+                                    self.draw_control_center(ui, ctx);
+                                });
                             });
                         });
                 }
@@ -1891,7 +1885,7 @@ fn draw_dock_viewport(
                 let scale = s.dock_scales[i];
                 let size = base * scale;
                 let cx = cursor_x + size * 0.5;
-                let cy = base_y - size * 0.5 - (scale - 1.0) * 8.0;
+                let cy = base_y - size * 0.5 - (scale - 1.0) * 3.5;
                 let icon_rect = Rect::from_center_size(pos2(cx, cy), vec2(size, size));
                 cursor_x += size + gap;
 
@@ -1937,6 +1931,20 @@ fn draw_dock_viewport(
                     ui.painter().rect_filled(Rect::from_min_size(pos2(p.min.x + hw + gap_p, p.min.y), vec2(hw, hh)), cr, c1);
                     ui.painter().rect_filled(Rect::from_min_size(pos2(p.min.x, p.min.y + hh + gap_p), vec2(hw, hh)), cr, c1);
                     ui.painter().rect_filled(Rect::from_min_size(pos2(p.min.x + hw + gap_p, p.min.y + hh + gap_p), vec2(hw, hh)), cr, c2);
+                } else if target_path.to_lowercase().starts_with("ms-settings") {
+                    let cr = CornerRadius::same((size * 0.24).round() as u8);
+                    ui.painter().rect_filled(icon_rect, cr, Color32::from_rgb(38, 128, 224));
+                    let c = icon_rect.center();
+                    let r_outer = size * 0.28;
+                    let r_inner = size * 0.12;
+                    for k in 0..8 {
+                        let a = (k as f32) * std::f32::consts::FRAC_PI_4;
+                        let p1 = pos2(c.x + a.cos() * (r_outer * 0.65), c.y + a.sin() * (r_outer * 0.65));
+                        let p2 = pos2(c.x + a.cos() * r_outer, c.y + a.sin() * r_outer);
+                        ui.painter().line_segment([p1, p2], Stroke::new((size * 0.085).max(2.4), Color32::from_rgb(245, 248, 255)));
+                    }
+                    ui.painter().circle_stroke(c, r_outer * 0.72, Stroke::new((size * 0.09).max(2.6), Color32::from_rgb(245, 248, 255)));
+                    ui.painter().circle_filled(c, r_inner * 0.9, Color32::from_rgb(38, 128, 224));
                 } else if target_path.to_lowercase().starts_with("ms-windows-store") {
                     let cr = CornerRadius::same((size * 0.18).round() as u8);
                     let body = Rect::from_min_max(

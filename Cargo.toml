@@ -1,6 +1,6 @@
 [package]
 name = "glassbar-rs"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 description = "Ultra-lightweight macOS-style Glassline menu bar and dock for Windows 11 in pure Rust"
 license = "MIT"
@@ -30,4 +30,3 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = true
-

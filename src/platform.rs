@@ -21,6 +21,12 @@ pub struct ScreenMetrics {
     pub height: f32,
 }
 
+pub struct ExtractedIcon {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
 pub const APP_RUN_NAME: &str = "GlassBarRS";
 
 #[cfg(windows)]
@@ -29,8 +35,13 @@ mod win {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::process::CommandExt;
+    use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, DIB_RGB_COLORS,
+    };
     use windows_sys::Win32::System::Power::{
         GetSystemPowerStatus, SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED,
         ES_SYSTEM_REQUIRED, SYSTEM_POWER_STATUS,
@@ -46,15 +57,16 @@ mod win {
         keybd_event, KEYEVENTF_KEYUP, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
     };
     use windows_sys::Win32::UI::Shell::{
-        SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA,
+        ExtractIconExW, SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE,
+        APPBARDATA,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, FindWindowW, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
-        GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible,
-        PostMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW,
-        ShowWindow, GWL_EXSTYLE, LWA_ALPHA, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_MAXIMIZE,
-        SW_MINIMIZE, SW_RESTORE, SW_SHOW, WM_CLOSE, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+        DestroyIcon, EnumWindows, FindWindowW, GetForegroundWindow, GetIconInfo, GetSystemMetrics,
+        GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow,
+        SetLayeredWindowAttributes, SetWindowLongPtrW, ShowWindow, GWL_EXSTYLE, HICON, ICONINFO,
+        LWA_ALPHA, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+        SW_SHOW, WM_CLOSE, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
     };
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -98,6 +110,158 @@ mod win {
             charging: status.ACLineStatus == 1,
             present: true,
         }
+    }
+
+    /// Resolve common Windows 11 app executables so real icons always load even from short names.
+    fn resolve_icon_source(target: &str) -> (String, i32) {
+        let low = target.to_lowercase();
+        let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        let appdata = std::env::var("APPDATA").unwrap_or_default();
+
+        let candidates: Vec<String> = if low == "explorer.exe" || low.contains("explorer") {
+            vec!["C:\\Windows\\explorer.exe".into()]
+        } else if low == "chrome.exe" || low.contains("chrome") {
+            vec![
+                "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe".into(),
+                "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe".into(),
+                format!("{}\\Google\\Chrome\\Application\\chrome.exe", local),
+            ]
+        } else if low == "code" || low.contains("vscode") || low.contains("vs code") {
+            vec![
+                format!("{}\\Programs\\Microsoft VS Code\\Code.exe", local),
+                "C:\\Program Files\\Microsoft VS Code\\Code.exe".into(),
+            ]
+        } else if low == "wt.exe" || low.contains("terminal") {
+            vec![
+                format!("{}\\Microsoft\\WindowsApps\\wt.exe", local),
+                "C:\\Windows\\System32\\cmd.exe".into(),
+            ]
+        } else if low.contains("spotify") {
+            vec![
+                format!("{}\\Spotify\\Spotify.exe", appdata),
+                format!("{}\\Microsoft\\WindowsApps\\Spotify.exe", local),
+            ]
+        } else if low == "notepad.exe" || low.contains("notepad") {
+            vec!["C:\\Windows\\System32\\notepad.exe".into()]
+        } else if low == "shell:downloads" {
+            return ("C:\\Windows\\System32\\imageres.dll".into(), 175);
+        } else if low == "shell:recyclebinfolder" {
+            return ("C:\\Windows\\System32\\shell32.dll".into(), 31);
+        } else {
+            vec![target.to_string()]
+        };
+
+        for c in candidates {
+            if Path::new(&c).exists() {
+                return (c, 0);
+            }
+        }
+        (target.to_string(), 0)
+    }
+
+    pub fn extract_app_icon(target: &str) -> Option<ExtractedIcon> {
+        let (path, idx) = resolve_icon_source(target);
+        let wide = to_wide(&path);
+        unsafe {
+            let mut large: HICON = std::ptr::null_mut();
+            let count = ExtractIconExW(wide.as_ptr(), idx, &mut large, std::ptr::null_mut(), 1);
+            if count == 0 || large.is_null() {
+                return None;
+            }
+            let result = icon_to_rgba(large);
+            DestroyIcon(large);
+            result
+        }
+    }
+
+    unsafe fn icon_to_rgba(hicon: HICON) -> Option<ExtractedIcon> {
+        let mut info = ICONINFO {
+            fIcon: 0,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: std::ptr::null_mut(),
+            hbmColor: std::ptr::null_mut(),
+        };
+        if GetIconInfo(hicon, &mut info) == 0 {
+            return None;
+        }
+        let hdc = CreateCompatibleDC(std::ptr::null_mut());
+        if hdc.is_null() {
+            if !info.hbmColor.is_null() {
+                DeleteObject(info.hbmColor);
+            }
+            if !info.hbmMask.is_null() {
+                DeleteObject(info.hbmMask);
+            }
+            return None;
+        }
+
+        let size: usize = 32;
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size as i32,
+                biHeight: -(size as i32), // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [std::mem::zeroed(); 1],
+        };
+
+        let mut buf = vec![0u8; size * size * 4];
+        let bitmap = if !info.hbmColor.is_null() {
+            info.hbmColor
+        } else {
+            info.hbmMask
+        };
+        let rows = GetDIBits(
+            hdc,
+            bitmap,
+            0,
+            size as u32,
+            buf.as_mut_ptr() as *mut core::ffi::c_void,
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
+
+        DeleteDC(hdc);
+        if !info.hbmColor.is_null() {
+            DeleteObject(info.hbmColor);
+        }
+        if !info.hbmMask.is_null() {
+            DeleteObject(info.hbmMask);
+        }
+        if rows == 0 {
+            return None;
+        }
+
+        // Convert BGRA -> RGBA and guard against all-zero alpha icons
+        let mut any_alpha = false;
+        for px in buf.chunks_exact_mut(4) {
+            px.swap(0, 2);
+            if px[3] > 0 {
+                any_alpha = true;
+            }
+        }
+        if !any_alpha {
+            for px in buf.chunks_exact_mut(4) {
+                if px[0] > 0 || px[1] > 0 || px[2] > 0 {
+                    px[3] = 255;
+                }
+            }
+        }
+
+        Some(ExtractedIcon {
+            width: size,
+            height: size,
+            rgba: buf,
+        })
     }
 
     pub fn set_keep_awake(enabled: bool) {
@@ -295,7 +459,12 @@ mod win {
                     }
                 }
             }
-            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            let mut rc = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
             if GetWindowRect(hwnd, &mut rc) == 0 {
                 return false;
             }
@@ -470,6 +639,106 @@ mod win {
         }
     }
 
+    /// Read live Windows display brightness percentage (0-100) via WMI.
+    pub fn read_brightness_percent() -> Option<u8> {
+        let out = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                "(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1 -ExpandProperty CurrentBrightness)",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        s.parse::<u8>().ok().map(|v| v.clamp(0, 100))
+    }
+
+    /// Read live Windows master volume percentage & mute state via CoreAudio (only called when Control Center is open).
+    pub fn read_volume_and_mute() -> Option<(u8, bool)> {
+        let ps = r#"
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {
+  int f0(); int f1(); int f2(); int f3(); int f4(); int f5(); int f6();
+  int GetMasterVolumeLevelScalar(out float pfLevel);
+  int f8(); int f9(); int f10(); int f11(); int f12();
+  int GetMute(out bool pbMute);
+}
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice { int Activate(ref Guid iid, int clsCtx, IntPtr p, out IAudioEndpointVolume vol); }
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator { int f0(); int GetDefaultAudioEndpoint(int df, int role, out IMMDevice dev); }
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {}
+public class VolReader {
+  public static string Read() {
+    var en = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+    IMMDevice dev; en.GetDefaultAudioEndpoint(0, 1, out dev);
+    Guid iid = typeof(IAudioEndpointVolume).GUID;
+    IAudioEndpointVolume vol; dev.Activate(ref iid, 23, IntPtr.Zero, out vol);
+    float lvl; vol.GetMasterVolumeLevelScalar(out lvl);
+    bool mute; vol.GetMute(out mute);
+    return Math.Round(lvl * 100) + "," + (mute ? "1" : "0");
+  }
+}
+'@
+[VolReader]::Read()
+"#;
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let mut parts = s.split(',');
+        let vol = parts.next()?.trim().parse::<u8>().ok()?.min(100);
+        let muted = parts.next()?.trim() == "1";
+        Some((vol, muted))
+    }
+
+    pub fn set_volume_percent(percent: u8) {
+        let p = (percent.clamp(0, 100) as f32) / 100.0;
+        std::thread::spawn(move || {
+            let ps = format!(
+                r#"
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {{
+  int f0(); int f1(); int f2(); int f3(); int f4();
+  int SetMasterVolumeLevelScalar(float fLevel, Guid ctx);
+}}
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice {{ int Activate(ref Guid iid, int clsCtx, IntPtr p, out IAudioEndpointVolume vol); }}
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator {{ int f0(); int GetDefaultAudioEndpoint(int df, int role, out IMMDevice dev); }}
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {{}}
+public class VolWriter {{
+  public static void Set(float v) {{
+    var en = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+    IMMDevice dev; en.GetDefaultAudioEndpoint(0, 1, out dev);
+    Guid iid = typeof(IAudioEndpointVolume).GUID;
+    IAudioEndpointVolume vol; dev.Activate(ref iid, 23, IntPtr.Zero, out vol);
+    vol.SetMasterVolumeLevelScalar(v, Guid.Empty);
+  }}
+}}
+'@
+[VolWriter]::Set({:.3})
+"#,
+                p
+            );
+            let _ = Command::new("powershell")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        });
+    }
+
     pub fn set_brightness_percent(percent: u8) {
         let p = percent.clamp(10, 100);
         std::thread::spawn(move || {
@@ -562,6 +831,9 @@ mod win {
             present: true,
         }
     }
+    pub fn extract_app_icon(_target: &str) -> Option<ExtractedIcon> {
+        None
+    }
     pub fn set_keep_awake(_enabled: bool) {}
     pub fn is_dark_mode() -> bool {
         true
@@ -574,7 +846,9 @@ mod win {
     }
     pub fn set_taskbar_hidden(_hide: bool) {}
     pub fn restore_taskbar() {}
-    pub fn is_foreground_fullscreen() -> bool { false }
+    pub fn is_foreground_fullscreen() -> bool {
+        false
+    }
     pub fn get_active_window() -> Option<RunningWindow> {
         Some(RunningWindow {
             hwnd: 1,
@@ -593,6 +867,13 @@ mod win {
     pub fn force_kill_pid(_pid: u32) {}
     pub fn volume_step(_delta: i32) {}
     pub fn volume_toggle_mute() {}
+    pub fn read_brightness_percent() -> Option<u8> {
+        None
+    }
+    pub fn read_volume_and_mute() -> Option<(u8, bool)> {
+        None
+    }
+    pub fn set_volume_percent(_percent: u8) {}
     pub fn set_brightness_percent(_percent: u8) {}
     pub fn launch_target(_target: &str) {}
     pub fn is_autostart_enabled() -> bool {

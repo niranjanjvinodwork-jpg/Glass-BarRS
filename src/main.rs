@@ -246,7 +246,7 @@ impl GlassBarApp {
         } else if self.cc_edit_mode {
             640.0_f32.min((screen.height - 64.0).max(460.0))
         } else {
-            let mut h = 188.0; // top bar + panel margins + Hide Taskbar + footer + safety pad
+            let mut h = 224.0; // top bar + style selector + panel margins + Hide Taskbar + footer + safety pad
             if cfg.show_connectivity_card {
                 h += 140.0;
             } else {
@@ -509,10 +509,54 @@ impl eframe::App for GlassBarApp {
                                     );
                                 }
 
-                                // Vector Wi-Fi icon
+                                // Aya-style top-bar status icons (dim when off/muted)
+                                let (vol_on, bt_on, wifi_on) = self
+                                    .shared
+                                    .lock()
+                                    .map(|s| (!s.muted && s.volume > 0, s.bluetooth_on, s.wifi_on))
+                                    .unwrap_or((true, true, true));
+
+                                let (vr, vresp) =
+                                    ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+                                draw_vector_icon(
+                                    ui.painter(),
+                                    if vol_on { "sound" } else { "mute" },
+                                    vr.center(),
+                                    13.0,
+                                    if vol_on { TEXT_PRIMARY } else { TEXT_MUTED },
+                                );
+                                if vresp.clicked() {
+                                    self.control_open = !self.control_open;
+                                    if self.control_open {
+                                        self.trigger_hw_sync();
+                                    }
+                                }
+
+                                let (btr, btresp) =
+                                    ui.allocate_exact_size(vec2(16.0, 18.0), Sense::click());
+                                draw_vector_icon(
+                                    ui.painter(),
+                                    "bluetooth",
+                                    btr.center(),
+                                    12.0,
+                                    if bt_on { TEXT_PRIMARY } else { TEXT_MUTED },
+                                );
+                                if btresp.clicked() {
+                                    self.control_open = !self.control_open;
+                                    if self.control_open {
+                                        self.trigger_hw_sync();
+                                    }
+                                }
+
                                 let (wr, wresp) =
                                     ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
-                                draw_vector_icon(ui.painter(), "wifi", wr.center(), 13.0, TEXT_PRIMARY);
+                                draw_vector_icon(
+                                    ui.painter(),
+                                    "wifi",
+                                    wr.center(),
+                                    13.0,
+                                    if wifi_on { TEXT_PRIMARY } else { TEXT_MUTED },
+                                );
                                 if wresp.clicked() {
                                     self.control_open = !self.control_open;
                                     if self.control_open {
@@ -919,6 +963,37 @@ impl GlassBarApp {
             );
             return;
         }
+
+        // Aya Notch-style Glass Preset Bar (Liquid Glass / Dark Glass / Flat)
+        ui.horizontal(|ui| {
+            let presets: [(&str, bool, f32); 3] = [
+                ("Liquid", true, 0.72),
+                ("Dark", true, 0.88),
+                ("Flat", false, 1.00),
+            ];
+            for (lbl, mica, op) in presets {
+                let active = s.cfg.mica_enabled == mica && (s.cfg.opacity - op).abs() < 0.08;
+                let btn = egui::Button::new(
+                    RichText::new(lbl)
+                        .size(11.0)
+                        .strong()
+                        .color(if active { TEXT_PRIMARY } else { TEXT_MUTED }),
+                )
+                .fill(if active {
+                    ACCENT_BLUE
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 20)
+                })
+                .stroke(Stroke::new(1.0, INNER_SEAM))
+                .corner_radius(CornerRadius::same(10));
+                if ui.add_sized([108.0, 24.0], btn).clicked() {
+                    s.cfg.mica_enabled = mica;
+                    s.cfg.opacity = op;
+                    save_config(&s.cfg);
+                }
+            }
+        });
+        ui.add_space(6.0);
 
         // Top 2-column Bento grid (Connectivity card | DND + Dark Mode summary)
         if s.cfg.show_connectivity_card {
@@ -1918,52 +1993,67 @@ fn draw_dock_viewport(
 
                 let resp = ui.interact(icon_rect, id_tag, Sense::click());
 
-                // Crisp vector icons for Windows 11 Start & Microsoft Store; native extracted .exe icons for everything else
+                // Aya Icons theme: uniform frosted-glass squircle frame around every dock icon
+                let tile_cr = CornerRadius::same((size * 0.26).round() as u8);
+                let tile_fill = if resp.hovered() {
+                    Color32::from_rgba_unmultiplied(64, 76, 102, 210)
+                } else {
+                    Color32::from_rgba_unmultiplied(38, 46, 66, 175)
+                };
+                let tile_rim = if resp.hovered() {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 105)
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 40)
+                };
+                ui.painter().rect_filled(icon_rect, tile_cr, tile_fill);
+                ui.painter().rect_stroke(icon_rect, tile_cr, Stroke::new(1.0, tile_rim), StrokeKind::Inside);
+
+                let inner = icon_rect.shrink(size * 0.16);
+                let isz = inner.width();
+
+                // Crisp vector icons for Start, Settings & Store; native extracted .exe icons inside the glass squircle
                 if target_path.eq_ignore_ascii_case("start") {
-                    let p = icon_rect.shrink(size * 0.14);
-                    let gap_p = (size * 0.05).max(1.5);
+                    let p = inner.shrink(isz * 0.08);
+                    let gap_p = (isz * 0.08).max(1.5);
                     let hw = (p.width() - gap_p) * 0.5;
                     let hh = (p.height() - gap_p) * 0.5;
                     let cr = CornerRadius::same(2);
-                    let c1 = Color32::from_rgb(0, 120, 212);
-                    let c2 = Color32::from_rgb(40, 152, 240);
+                    let c1 = Color32::from_rgb(10, 132, 255);
+                    let c2 = Color32::from_rgb(64, 172, 255);
                     ui.painter().rect_filled(Rect::from_min_size(p.min, vec2(hw, hh)), cr, c2);
                     ui.painter().rect_filled(Rect::from_min_size(pos2(p.min.x + hw + gap_p, p.min.y), vec2(hw, hh)), cr, c1);
                     ui.painter().rect_filled(Rect::from_min_size(pos2(p.min.x, p.min.y + hh + gap_p), vec2(hw, hh)), cr, c1);
                     ui.painter().rect_filled(Rect::from_min_size(pos2(p.min.x + hw + gap_p, p.min.y + hh + gap_p), vec2(hw, hh)), cr, c2);
                 } else if target_path.to_lowercase().starts_with("ms-settings") {
-                    let cr = CornerRadius::same((size * 0.24).round() as u8);
-                    ui.painter().rect_filled(icon_rect, cr, Color32::from_rgb(38, 128, 224));
-                    let c = icon_rect.center();
-                    let r_outer = size * 0.28;
-                    let r_inner = size * 0.12;
+                    let c = inner.center();
+                    let r_outer = isz * 0.42;
+                    let r_inner = isz * 0.18;
                     for k in 0..8 {
                         let a = (k as f32) * std::f32::consts::FRAC_PI_4;
                         let p1 = pos2(c.x + a.cos() * (r_outer * 0.65), c.y + a.sin() * (r_outer * 0.65));
                         let p2 = pos2(c.x + a.cos() * r_outer, c.y + a.sin() * r_outer);
-                        ui.painter().line_segment([p1, p2], Stroke::new((size * 0.085).max(2.4), Color32::from_rgb(245, 248, 255)));
+                        ui.painter().line_segment([p1, p2], Stroke::new((isz * 0.14).max(2.2), Color32::from_rgb(120, 196, 255)));
                     }
-                    ui.painter().circle_stroke(c, r_outer * 0.72, Stroke::new((size * 0.09).max(2.6), Color32::from_rgb(245, 248, 255)));
-                    ui.painter().circle_filled(c, r_inner * 0.9, Color32::from_rgb(38, 128, 224));
+                    ui.painter().circle_stroke(c, r_outer * 0.72, Stroke::new((isz * 0.14).max(2.2), Color32::from_rgb(235, 245, 255)));
+                    ui.painter().circle_filled(c, r_inner * 0.85, tile_fill);
                 } else if target_path.to_lowercase().starts_with("ms-windows-store") {
-                    let cr = CornerRadius::same((size * 0.18).round() as u8);
+                    let cr = CornerRadius::same((isz * 0.18).round() as u8);
                     let body = Rect::from_min_max(
-                        pos2(icon_rect.left() + size * 0.12, icon_rect.top() + size * 0.24),
-                        pos2(icon_rect.right() - size * 0.12, icon_rect.bottom() - size * 0.10),
+                        pos2(inner.left() + isz * 0.08, inner.top() + isz * 0.22),
+                        pos2(inner.right() - isz * 0.08, inner.bottom() - isz * 0.04),
                     );
-                    // Handle arc
                     ui.painter().rect_stroke(
                         Rect::from_center_size(
-                            pos2(icon_rect.center().x, body.top()),
-                            vec2(size * 0.34, size * 0.26),
+                            pos2(inner.center().x, body.top()),
+                            vec2(isz * 0.42, isz * 0.30),
                         ),
-                        CornerRadius::same(6),
-                        Stroke::new(2.2, Color32::from_rgb(230, 236, 246)),
+                        CornerRadius::same(5),
+                        Stroke::new(2.0, Color32::from_rgb(230, 236, 246)),
                         StrokeKind::Outside,
                     );
                     ui.painter().rect_filled(body, cr, Color32::from_rgb(245, 247, 252));
-                    let sq = (size * 0.13).max(4.0);
-                    let sg = (size * 0.03).max(1.2);
+                    let sq = (isz * 0.17).max(4.0);
+                    let sg = (isz * 0.04).max(1.2);
                     let sc = body.center();
                     ui.painter().rect_filled(Rect::from_min_size(pos2(sc.x - sq - sg * 0.5, sc.y - sq - sg * 0.5), vec2(sq, sq)), CornerRadius::same(1), Color32::from_rgb(242, 80, 34));
                     ui.painter().rect_filled(Rect::from_min_size(pos2(sc.x + sg * 0.5, sc.y - sq - sg * 0.5), vec2(sq, sq)), CornerRadius::same(1), Color32::from_rgb(127, 186, 0));
@@ -1972,19 +2062,19 @@ fn draw_dock_viewport(
                 } else if let Some(tex) = get_or_load_icon(ctx, icon_cache, target_path) {
                     ui.painter().image(
                         tex.id(),
-                        icon_rect,
+                        inner,
                         Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                         Color32::WHITE,
                     );
                 } else {
-                    let cr = CornerRadius::same((size * 0.24).round() as u8);
-                    ui.painter().rect_filled(icon_rect, cr, col);
-                    let font_scale = if i < total_apps { 0.40 } else { 0.30 };
+                    let cr = CornerRadius::same((isz * 0.24).round() as u8);
+                    ui.painter().rect_filled(inner, cr, col);
+                    let font_scale = if i < total_apps { 0.42 } else { 0.34 };
                     ui.painter().text(
-                        icon_rect.center(),
+                        inner.center(),
                         Align2::CENTER_CENTER,
                         glyph,
-                        FontId::proportional((size * font_scale).round()),
+                        FontId::proportional((isz * font_scale).round()),
                         TEXT_PRIMARY,
                     );
                 }

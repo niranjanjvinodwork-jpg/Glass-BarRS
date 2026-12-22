@@ -1,0 +1,31 @@
+[package]
+name = "glassbar-rs"
+version = "0.2.0"
+edition = "2021"
+description = "Ultra-lightweight Glassline-inspired Translucent Mica menu bar and dock for Windows 11 in pure Rust"
+license = "MIT"
+
+[dependencies]
+eframe = "0.31"
+egui = "0.31"
+chrono = "0.4"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+directories = "5.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true

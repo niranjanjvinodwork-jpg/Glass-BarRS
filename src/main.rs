@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 const SHELL_RGB: [u8; 3] = [20, 25, 38];
 const CARD_RGB: [u8; 3] = [34, 42, 60];
 const CARD_HOVER_RGB: [u8; 3] = [44, 54, 76];
-const OUTER_SEAM: Color32 = Color32::from_rgba_unmultiplied(255, 255, 255, 44);
-const INNER_SEAM: Color32 = Color32::from_rgba_unmultiplied(255, 255, 255, 24);
+const OUTER_SEAM: Color32 = Color32::from_rgba_premultiplied(44, 44, 44, 44);
+const INNER_SEAM: Color32 = Color32::from_rgba_premultiplied(24, 24, 24, 24);
 const ACCENT_BLUE: Color32 = Color32::from_rgb(10, 132, 255); // macOS systemBlue
 const TEXT_PRIMARY: Color32 = Color32::from_rgb(245, 247, 255);
 const TEXT_MUTED: Color32 = Color32::from_rgb(168, 180, 204);

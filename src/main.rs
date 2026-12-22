@@ -240,7 +240,7 @@ impl GlassBarApp {
         let tile_rows = (enabled_tiles + cols - 1) / cols;
 
         let (eff_w, bar_h, eff_x) = if fg_full && !self.control_open {
-            (220.0, 3.0, ((screen.width - 220.0) * 0.5).max(0.0))
+            (180.0, 4.0, ((screen.width - 180.0) * 0.5).max(0.0))
         } else if !self.control_open {
             (bar_w, 34.0, 10.0)
         } else if self.cc_edit_mode {
@@ -335,7 +335,7 @@ impl eframe::App for GlassBarApp {
 
         // Debounced writes to Windows brightness & CoreAudio master volume
         if let Some(target) = self.pending_brightness {
-            if now.duration_since(self.last_brightness_push) >= Duration::from_millis(140) {
+            if now.duration_since(self.last_brightness_push) >= Duration::from_millis(35) {
                 platform::set_brightness_percent(target);
                 self.pending_brightness = None;
                 self.last_brightness_push = now;
@@ -400,10 +400,17 @@ impl eframe::App for GlassBarApp {
                     && !self.control_open;
 
                 if hide_strip {
-                    if ctx.input(|i| i.pointer.hover_pos()).is_some() {
-                        if let Ok(mut s) = self.shared.lock() {
-                            s.fg_fullscreen = false;
-                        }
+                    // Draw a tiny centered translucent reveal pill (never blocks top-right Minimize / Close buttons)
+                    let pill = Rect::from_center_size(pos2(ui.available_rect_before_wrap().center().x, 2.0), vec2(120.0, 3.0));
+                    let resp = ui.interact(ui.available_rect_before_wrap(), Id::new("glassbar_reveal_strip"), Sense::click());
+                    ui.painter().rect_filled(
+                        pill,
+                        CornerRadius::same(2),
+                        Color32::from_rgba_unmultiplied(240, 245, 255, if resp.hovered() { 180 } else { 70 }),
+                    );
+                    if resp.clicked() {
+                        self.control_open = true;
+                        self.trigger_hw_sync();
                     }
                 } else {
                     let top_frame = egui::Frame::NONE
@@ -611,7 +618,7 @@ impl eframe::App for GlassBarApp {
             let slot = s.cfg.dock_icon_size + 14.0;
             let max_w = (s.screen.width - 16.0).max(320.0);
             let w = (count as f32 * slot + 148.0).clamp(320.0, max_w);
-            let h = (s.cfg.dock_icon_size * (1.0 + DOCK_MAX_EXTRA_SCALE) + 52.0).max(114.0);
+            let h = (s.cfg.dock_icon_size.clamp(28.0, 42.0) * (1.0 + DOCK_MAX_EXTRA_SCALE) + 34.0).max(86.0);
             let x = ((s.screen.width - w) * 0.5).max(8.0);
             let y = if s.cfg.bar_at_top {
                 (s.screen.height - h - 10.0).clamp(60.0, (s.screen.height - h - 4.0).max(60.0))
@@ -1861,17 +1868,17 @@ fn draw_dock_viewport(
     }
 
     let hover_pos = ctx.input(|i| i.pointer.hover_pos());
-    let base = cfg.dock_icon_size;
+    let base = cfg.dock_icon_size.clamp(28.0, 42.0);
     let gap = 12.0;
 
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
         .show(ctx, |ui| {
             let avail = ui.available_rect_before_wrap();
-            let bar_h = base + 18.0;
+            let bar_h = base + 20.0;
             let bar_bottom = avail.bottom() - 4.0;
             let bar_top = bar_bottom - bar_h;
-            let base_y = bar_bottom - 12.0;
+            let base_y = bar_bottom - 10.0;
 
             let active_hover_x = hover_pos
                 .filter(|p| {
@@ -1993,7 +2000,7 @@ fn draw_dock_viewport(
 
                 // Pure original Windows 11 icons floating directly on the rounded glass dock (no box borders!)
                 let tile_fill = Color32::from_rgb(38, 128, 224);
-                let inner = icon_rect.shrink(size * 0.04);
+                let inner = icon_rect.shrink(size * 0.11);
                 let isz = inner.width();
 
                 // Crisp vector icons for Start, Settings & Store; native extracted .exe icons inside the glass squircle

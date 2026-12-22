@@ -161,7 +161,7 @@ impl Default for AppConfig {
             mica_enabled: true,
             opacity: 0.84,
             corner_radius: 18.0,
-            dock_icon_size: 46.0,
+            dock_icon_size: 38.0,
             hover_wave: true,
             bar_at_top: true,
             hide_taskbar: true,

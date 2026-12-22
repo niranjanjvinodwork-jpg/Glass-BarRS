@@ -698,57 +698,88 @@ public class VolReader {
         Some((vol, muted))
     }
 
-    pub fn set_volume_percent(percent: u8) {
-        let p = (percent.clamp(0, 100) as f32) / 100.0;
-        std::thread::spawn(move || {
-            let ps = format!(
-                r#"
+    fn hw_worker_tx() -> &'static std::sync::mpsc::Sender<String> {
+        use std::io::Write;
+        use std::process::Stdio;
+        use std::sync::{mpsc, OnceLock};
+
+        static TX: OnceLock<mpsc::Sender<String>> = OnceLock::new();
+        TX.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<String>();
+            std::thread::spawn(move || {
+                let init = r#"
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IAudioEndpointVolume {{
+interface IAudioEndpointVolume {
   int f0(); int f1(); int f2(); int f3();
   int SetMasterVolumeLevelScalar(float fLevel, Guid ctx);
-}}
+  int f5();
+  int GetMasterVolumeLevelScalar(out float pfLevel);
+  int f7(); int f8(); int f9(); int f10(); int f11();
+  int GetMute(out bool pbMute);
+}
 [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMMDevice {{ int Activate(ref Guid iid, int clsCtx, IntPtr p, out IAudioEndpointVolume vol); }}
+interface IMMDevice { int Activate(ref Guid iid, int clsCtx, IntPtr p, out IAudioEndpointVolume vol); }
 [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMMDeviceEnumerator {{ int f0(); int GetDefaultAudioEndpoint(int df, int role, out IMMDevice dev); }}
-[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {{}}
-public class VolWriter {{
-  public static void Set(float v) {{
+interface IMMDeviceEnumerator { int f0(); int GetDefaultAudioEndpoint(int df, int role, out IMMDevice dev); }
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {}
+public class FastVol {
+  static IAudioEndpointVolume GetVol() {
     var en = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
     IMMDevice dev; en.GetDefaultAudioEndpoint(0, 1, out dev);
     Guid iid = typeof(IAudioEndpointVolume).GUID;
     IAudioEndpointVolume vol; dev.Activate(ref iid, 23, IntPtr.Zero, out vol);
-    vol.SetMasterVolumeLevelScalar(v, Guid.Empty);
-  }}
-}}
+    return vol;
+  }
+  public static void Set(float v) { GetVol().SetMasterVolumeLevelScalar(v, Guid.Empty); }
+}
 '@
-[VolWriter]::Set({:.3})
-"#,
-                p
-            );
-            let _ = Command::new("powershell")
-                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output();
-        });
+$brObj = $null
+try { $brObj = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  if ($line.StartsWith("V ")) {
+    try { [FastVol]::Set([float]::Parse($line.Substring(2), [System.Globalization.CultureInfo]::InvariantCulture)) } catch {}
+  } elseif ($line.StartsWith("B ")) {
+    try {
+      $val = [int]$line.Substring(2)
+      if ($null -eq $brObj) { $brObj = Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods -ErrorAction SilentlyContinue | Select-Object -First 1 }
+      if ($null -ne $brObj) { $null = $brObj.WmiSetBrightness(1, $val) }
+    } catch {}
+  }
+}
+"#;
+                if let Ok(mut child) = Command::new("powershell")
+                    .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", init])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        for cmd in rx {
+                            if writeln!(stdin, "{}", cmd).is_err() {
+                                break;
+                            }
+                            let _ = stdin.flush();
+                        }
+                    }
+                }
+            });
+            tx
+        })
+    }
+
+    pub fn set_volume_percent(percent: u8) {
+        let p = (percent.clamp(0, 100) as f32) / 100.0;
+        let _ = hw_worker_tx().send(format!("V {:.3}", p));
     }
 
     pub fn set_brightness_percent(percent: u8) {
         let p = percent.clamp(5, 100);
-        std::thread::spawn(move || {
-            let script = format!(
-                "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, {})",
-                p
-            );
-            let _ = Command::new("powershell")
-                .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output();
-        });
+        let _ = hw_worker_tx().send(format!("B {}", p));
     }
 
     pub fn open_start_menu() {

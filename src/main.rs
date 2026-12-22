@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 const SHELL_RGB: [u8; 3] = [20, 25, 38];
 const CARD_RGB: [u8; 3] = [34, 42, 60];
 const CARD_HOVER_RGB: [u8; 3] = [44, 54, 76];
-const OUTER_SEAM: Color32 = Color32::from_rgba_premultiplied(110, 128, 168, 150);
-const INNER_SEAM: Color32 = Color32::from_rgba_premultiplied(92, 108, 144, 95);
+const OUTER_SEAM: Color32 = Color32::from_rgba_unmultiplied(255, 255, 255, 44);
+const INNER_SEAM: Color32 = Color32::from_rgba_unmultiplied(255, 255, 255, 24);
 const ACCENT_BLUE: Color32 = Color32::from_rgb(10, 132, 255); // macOS systemBlue
 const TEXT_PRIMARY: Color32 = Color32::from_rgb(245, 247, 255);
 const TEXT_MUTED: Color32 = Color32::from_rgb(168, 180, 204);
@@ -244,24 +244,24 @@ impl GlassBarApp {
         } else if !self.control_open {
             34.0
         } else if self.cc_edit_mode {
-            540.0_f32.min((screen.height - 90.0).max(380.0))
+            610.0_f32.min((screen.height - 64.0).max(440.0))
         } else {
-            let mut h = 112.0; // top bar + Hide Taskbar + footer
+            let mut h = 166.0; // top bar + panel margins + Hide Taskbar + footer
             if cfg.show_connectivity_card {
-                h += 126.0;
+                h += 130.0;
             } else {
-                h += 58.0;
+                h += 62.0;
             }
             if tile_rows > 0 {
-                h += tile_rows as f32 * 64.0 + 8.0;
+                h += tile_rows as f32 * 66.0 + 12.0;
             }
             if cfg.show_display_slider {
-                h += 62.0;
+                h += 74.0;
             }
             if cfg.show_sound_slider {
-                h += 62.0;
+                h += 74.0;
             }
-            h.clamp(260.0, (screen.height - 86.0).max(380.0))
+            h.clamp(300.0, (screen.height - 54.0).max(460.0))
         };
 
         let desired = vec2(bar_w, bar_h);
@@ -535,23 +535,33 @@ impl eframe::App for GlassBarApp {
                     });
                 }
 
-                // Right-aligned vertical macOS Control Center (explicit top_down layout!)
+                // Right-anchored vertical macOS Control Center (pinned beneath clock & CC pills)
                 if self.control_open {
-                    ui.add_space(8.0);
-                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                        let panel_frame = egui::Frame::NONE
-                            .fill(shell_col)
-                            .corner_radius(CornerRadius::same(22))
-                            .stroke(Stroke::new(1.0, OUTER_SEAM))
-                            .inner_margin(egui::Margin::same(14));
+                    let max_cc_h = (logical_screen.height - 110.0).max(380.0);
+                    egui::Area::new(Id::new("glassbar_cc_area"))
+                        .order(egui::Order::Foreground)
+                        .anchor(Align2::RIGHT_TOP, vec2(-4.0, 42.0))
+                        .show(ctx, |ui| {
+                            let panel_frame = egui::Frame::NONE
+                                .fill(shell_col)
+                                .corner_radius(CornerRadius::same(22))
+                                .stroke(Stroke::new(1.0, OUTER_SEAM))
+                                .inner_margin(egui::Margin::same(14));
 
-                        panel_frame.show(ui, |ui| {
-                            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                            panel_frame.show(ui, |ui| {
                                 ui.set_width(344.0);
-                                self.draw_control_center(ui, ctx);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("glassbar_cc_scroll")
+                                    .max_height(max_cc_h)
+                                    .auto_shrink([false, true])
+                                    .show(ui, |ui| {
+                                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                                            ui.set_width(344.0);
+                                            self.draw_control_center(ui, ctx);
+                                        });
+                                    });
                             });
                         });
-                    });
                 }
             });
 
@@ -1152,35 +1162,40 @@ fn draw_mac_pill_slider(
 ) -> (Option<u8>, bool) {
     let mut updated = None;
     let mut dragging = false;
+    let clamped_val = value.clamp(min_v, max_v);
     let card = egui::Frame::NONE
         .fill(GlassBarApp::card_color(false))
         .corner_radius(CornerRadius::same(16))
         .stroke(Stroke::new(1.0, INNER_SEAM))
-        .inner_margin(egui::Margin::symmetric(12, 9));
+        .inner_margin(egui::Margin::symmetric(12, 7));
 
     card.show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(title).size(12.0).strong().color(TEXT_PRIMARY));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
-                    RichText::new(if muted { "Muted".into() } else { format!("{}%", value) })
-                        .size(11.0)
-                        .color(TEXT_MUTED),
+                    RichText::new(if muted {
+                        "Muted".into()
+                    } else {
+                        format!("{}%", clamped_val)
+                    })
+                    .size(11.0)
+                    .color(TEXT_MUTED),
                 );
             });
         });
         ui.add_space(4.0);
-        let desired = vec2(ui.available_width(), 24.0);
+        let desired = vec2(ui.available_width(), 22.0);
         let (rect, resp) = ui.allocate_exact_size(desired, Sense::click_and_drag());
-        let cr = CornerRadius::same(12);
+        let cr = CornerRadius::same(11);
 
         // Background track
         ui.painter()
             .rect_filled(rect, cr, Color32::from_rgba_unmultiplied(255, 255, 255, 34));
 
         let range = (max_v - min_v).max(1) as f32;
-        let frac = ((value.clamp(min_v, max_v) - min_v) as f32 / range).clamp(0.0, 1.0);
-        let fill_w = (rect.width() * frac).max(24.0);
+        let frac = ((clamped_val - min_v) as f32 / range).clamp(0.0, 1.0);
+        let fill_w = (rect.width() * frac).max(22.0);
         let fill_rect = Rect::from_min_size(rect.min, vec2(fill_w, rect.height()));
         ui.painter().rect_filled(
             fill_rect,
@@ -1909,8 +1924,44 @@ fn draw_dock_viewport(
 
                 let resp = ui.interact(icon_rect, id_tag, Sense::click());
 
-                // Use real Windows 11 extracted icon texture if available; graceful rounded fallback otherwise
-                if let Some(tex) = get_or_load_icon(ctx, icon_cache, target_path) {
+                // Crisp vector icons for Windows 11 Start & Microsoft Store; native extracted .exe icons for everything else
+                if target_path.eq_ignore_ascii_case("start") {
+                    let p = icon_rect.shrink(size * 0.14);
+                    let gap_p = (size * 0.05).max(1.5);
+                    let hw = (p.width() - gap_p) * 0.5;
+                    let hh = (p.height() - gap_p) * 0.5;
+                    let cr = CornerRadius::same(2);
+                    let c1 = Color32::from_rgb(0, 120, 212);
+                    let c2 = Color32::from_rgb(40, 152, 240);
+                    ui.painter().rect_filled(Rect::from_min_size(p.min, vec2(hw, hh)), cr, c2);
+                    ui.painter().rect_filled(Rect::from_min_size(pos2(p.min.x + hw + gap_p, p.min.y), vec2(hw, hh)), cr, c1);
+                    ui.painter().rect_filled(Rect::from_min_size(pos2(p.min.x, p.min.y + hh + gap_p), vec2(hw, hh)), cr, c1);
+                    ui.painter().rect_filled(Rect::from_min_size(pos2(p.min.x + hw + gap_p, p.min.y + hh + gap_p), vec2(hw, hh)), cr, c2);
+                } else if target_path.to_lowercase().starts_with("ms-windows-store") {
+                    let cr = CornerRadius::same((size * 0.18).round() as u8);
+                    let body = Rect::from_min_max(
+                        pos2(icon_rect.left() + size * 0.12, icon_rect.top() + size * 0.24),
+                        pos2(icon_rect.right() - size * 0.12, icon_rect.bottom() - size * 0.10),
+                    );
+                    // Handle arc
+                    ui.painter().rect_stroke(
+                        Rect::from_center_size(
+                            pos2(icon_rect.center().x, body.top()),
+                            vec2(size * 0.34, size * 0.26),
+                        ),
+                        CornerRadius::same(6),
+                        Stroke::new(2.2, Color32::from_rgb(230, 236, 246)),
+                        StrokeKind::Outside,
+                    );
+                    ui.painter().rect_filled(body, cr, Color32::from_rgb(245, 247, 252));
+                    let sq = (size * 0.13).max(4.0);
+                    let sg = (size * 0.03).max(1.2);
+                    let sc = body.center();
+                    ui.painter().rect_filled(Rect::from_min_size(pos2(sc.x - sq - sg * 0.5, sc.y - sq - sg * 0.5), vec2(sq, sq)), CornerRadius::same(1), Color32::from_rgb(242, 80, 34));
+                    ui.painter().rect_filled(Rect::from_min_size(pos2(sc.x + sg * 0.5, sc.y - sq - sg * 0.5), vec2(sq, sq)), CornerRadius::same(1), Color32::from_rgb(127, 186, 0));
+                    ui.painter().rect_filled(Rect::from_min_size(pos2(sc.x - sq - sg * 0.5, sc.y + sg * 0.5), vec2(sq, sq)), CornerRadius::same(1), Color32::from_rgb(0, 164, 239));
+                    ui.painter().rect_filled(Rect::from_min_size(pos2(sc.x + sg * 0.5, sc.y + sg * 0.5), vec2(sq, sq)), CornerRadius::same(1), Color32::from_rgb(255, 185, 0));
+                } else if let Some(tex) = get_or_load_icon(ctx, icon_cache, target_path) {
                     ui.painter().image(
                         tex.id(),
                         icon_rect,

@@ -143,6 +143,8 @@ mod win {
             ]
         } else if low == "notepad.exe" || low.contains("notepad") {
             vec!["C:\\Windows\\System32\\notepad.exe".into()]
+        } else if low == "ms-settings:" || low.contains("settings") {
+            return ("C:\\Windows\\System32\\shell32.dll".into(), 316);
         } else if low == "shell:downloads" {
             return ("C:\\Windows\\System32\\imageres.dll".into(), 175);
         } else if low == "shell:recyclebinfolder" {
@@ -753,7 +755,18 @@ public class VolWriter {{
         });
     }
 
+    pub fn open_start_menu() {
+        unsafe {
+            keybd_event(0x5B, 0, 0, 0); // VK_LWIN down
+            keybd_event(0x5B, 0, KEYEVENTF_KEYUP, 0); // VK_LWIN up
+        }
+    }
+
     pub fn launch_target(target: &str) {
+        if target.eq_ignore_ascii_case("start") {
+            open_start_menu();
+            return;
+        }
         let target = target.to_string();
         std::thread::spawn(move || {
             let _ = Command::new("cmd")
@@ -875,6 +888,7 @@ mod win {
     }
     pub fn set_volume_percent(_percent: u8) {}
     pub fn set_brightness_percent(_percent: u8) {}
+    pub fn open_start_menu() {}
     pub fn launch_target(_target: &str) {}
     pub fn is_autostart_enabled() -> bool {
         false

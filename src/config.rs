@@ -173,40 +173,34 @@ impl Default for AppConfig {
             quick_tiles: default_quick_tiles(),
             pinned_apps: vec![
                 PinnedApp {
+                    name: "Start".into(),
+                    path: "start".into(),
+                    glyph: "Win".into(),
+                    color: [10, 132, 255],
+                },
+                PinnedApp {
                     name: "Explorer".into(),
                     path: "explorer.exe".into(),
                     glyph: "E".into(),
                     color: [244, 188, 66],
                 },
                 PinnedApp {
+                    name: "Store".into(),
+                    path: "ms-windows-store:".into(),
+                    glyph: "S".into(),
+                    color: [245, 247, 252],
+                },
+                PinnedApp {
+                    name: "Settings".into(),
+                    path: "ms-settings:".into(),
+                    glyph: "*".into(),
+                    color: [56, 152, 245],
+                },
+                PinnedApp {
                     name: "Chrome".into(),
                     path: "chrome.exe".into(),
                     glyph: "C".into(),
                     color: [66, 133, 244],
-                },
-                PinnedApp {
-                    name: "VS Code".into(),
-                    path: "code".into(),
-                    glyph: "V".into(),
-                    color: [56, 152, 245],
-                },
-                PinnedApp {
-                    name: "Terminal".into(),
-                    path: "wt.exe".into(),
-                    glyph: ">_".into(),
-                    color: [74, 86, 112],
-                },
-                PinnedApp {
-                    name: "Spotify".into(),
-                    path: "spotify".into(),
-                    glyph: "S".into(),
-                    color: [34, 197, 94],
-                },
-                PinnedApp {
-                    name: "Notepad".into(),
-                    path: "notepad.exe".into(),
-                    glyph: "N".into(),
-                    color: [120, 178, 224],
                 },
             ],
         }
